@@ -23,8 +23,11 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
         [ObservableProperty]
         private object? _currentStepViewModel;
 
-        private TaskCompletionSource<double> _inputTcs = null!;
-        private readonly Stopwatch _responseTime;
+        /// <summary>
+        /// Decides whether a participant answer is accepted: only before MaxReactionTime,
+        /// measured from the opening of the window (stimulus rendered).
+        /// </summary>
+        private readonly ResponseWindow<SimonAnswer> _responseWindow = new();
         private readonly Stopwatch _stimulusTimer;
         private readonly INavigationService _participantWindowNavigationService = null!;
         private CancellationTokenSource _cancellationTokenSource = null!;
@@ -36,7 +39,6 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
         {
             Settings = settings;
             _participantWindowNavigationService = participantWindowNavigationService;
-            _responseTime = new Stopwatch();
             _stimulusTimer = new Stopwatch();
             _cancellationTokenSource = new CancellationTokenSource();
             StartTrials();
@@ -91,9 +93,8 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
                     {
                         if (!_isDisposed)
                         {
-                            _responseTime.Restart();
+                            _responseWindow.Open(Settings.CurrentProfile.MaxReactionTime);
                             _stimulusTimer.Restart();
-                            _inputTcs = new TaskCompletionSource<double>();
                         }
                     }), DispatcherPriority.Render);
 
@@ -103,12 +104,16 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
                     }
 
                     var delayTask = Task.Delay(Settings.CurrentProfile.MaxReactionTime, _cancellationTokenSource.Token);
-                    var completed = await Task.WhenAny(_inputTcs.Task, delayTask);
+                    await Task.WhenAny(_responseWindow.ResponseTask, delayTask);
 
-                    if (completed == _inputTcs.Task && !_inputTcs.Task.IsCanceled)
+                    // The outcome comes from the elapsed time, not from which task finished first:
+                    // an answer given after the deadline is rejected even if the timeout continuation ran late.
+                    var response = _responseWindow.Close();
+
+                    if (response.IsAnswered)
                     {
-                        _responseTime.Stop();
-                        trial.ReactionTime = _inputTcs.Task.Result;
+                        trial.GivenAnswer = response.Answer;
+                        trial.ReactionTime = response.ReactionTimeMs;
                         EvaluateTrial(trial);
                         Settings.ExperimentContext.CurrentBlock.TrialTimes.Add(trial.ReactionTime);
                         Settings.ExperimentContext.ReactionPoints.Add(new ReactionTimePoint(trial.TrialNumber, trial.ReactionTime, trial.IsValidResponse));
@@ -117,9 +122,6 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
 
                     else if (!delayTask.IsCanceled)
                     {
-                        _responseTime.Stop();
-                        _inputTcs.TrySetCanceled();
-
                         if (trial.ExpectedAnswer == SimonAnswer.NoGo)
                         {
                             trial.GivenAnswer = SimonAnswer.NoGo;
@@ -151,19 +153,10 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
 
         public void ProcessInput(Key key)
         {
-            if (_inputTcs == null || _inputTcs.Task.IsCompleted)
-                return;
-
             SimonAnswer? answer = MapKeyToAnswer(key);
 
             if (answer is SimonAnswer simonAnswer)
-            {
-                var trial = Settings.ExperimentContext.CurrentTrial as SimonTrial;
-                if (trial is null)
-                    return;
-                trial.GivenAnswer = simonAnswer;
-                _inputTcs.TrySetResult(_responseTime.Elapsed.TotalMilliseconds);
-            }
+                _responseWindow.TryRespond(simonAnswer);
         }
 
         private SimonAnswer? MapKeyToAnswer(Key key)
@@ -199,9 +192,8 @@ namespace StroopApp.ViewModels.Experiment.Participant.Simon
         }
         private void HandleTaskStopped()
         {
-            _responseTime.Stop();
+            _responseWindow.Close();
             _stimulusTimer.Stop();
-            _inputTcs?.TrySetCanceled();
 
             if (Settings.ExperimentContext.CurrentBlock != null)
                 Settings.ExperimentContext.CurrentBlock.CalculateValues();
