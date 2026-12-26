@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- Responses given after the end of the response window are now treated as missing responses, for the Stroop and the Simon tasks. The window lasts the applied presentation time in a calibration block and `MaxReactionTime` otherwise. Previously a key pressed a few milliseconds after the deadline could be recorded with a reaction time longer than the presentation time (for example 553.76 ms for 546 ms).
+  - In calibration, such a trial counts as a timeout, so the estimate no longer includes a late correct response.
+  - In the Simon task, a Go key pressed after the deadline on a NoGo trial now counts as a correct NoGo instead of an error.
+
 ### Planned Features
 
 #### Serial Port Communication for MRI/EEG Synchronization

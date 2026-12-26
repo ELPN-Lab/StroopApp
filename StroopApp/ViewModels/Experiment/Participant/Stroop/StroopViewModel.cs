@@ -35,11 +35,10 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
         private object? _currentStepViewModel;
 
         /// <summary>
-        /// Task completion source for participant input.
-        /// Initialized in StartResponseTimer() or StartTrials().
+        /// Decides whether a participant answer is accepted: only before the trial deadline,
+        /// measured from the opening of the window (stimulus rendered).
         /// </summary>
-        private TaskCompletionSource<double> _inputTcs = null!;
-        private readonly Stopwatch _responseTime;
+        private readonly ResponseWindow<string> _responseWindow = new();
         private readonly Stopwatch _wordTimer;
         /// <summary>
         /// Navigation service provided via constructor dependency injection.
@@ -53,18 +52,10 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
         {
             Settings = settings;
             _participantWindowNavigationService = participantWindowNavigationService;
-            _responseTime = new Stopwatch();
             _wordTimer = new Stopwatch();
             _cancellationTokenSource = new CancellationTokenSource();
 
             StartTrials();
-        }
-
-        public void StartResponseTimer()
-        {
-            _responseTime.Restart();
-            _wordTimer.Restart();
-            _inputTcs = new TaskCompletionSource<double>();
         }
 
         /// <summary>
@@ -117,9 +108,8 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
                     {
                         if (!_isDisposed)
                         {
-                            _responseTime.Restart();
+                            _responseWindow.Open(maxReactionTime);
                             _wordTimer.Restart();
-                            _inputTcs = new TaskCompletionSource<double>();
                         }
                     }), DispatcherPriority.Render);
 
@@ -130,12 +120,17 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
                     }
 
                     var delayTask = Task.Delay(maxReactionTime, _cancellationTokenSource.Token);
-                    var completed = await Task.WhenAny(_inputTcs.Task, delayTask);
+                    await Task.WhenAny(_responseWindow.ResponseTask, delayTask);
 
-                    if (completed == _inputTcs.Task && !_inputTcs.Task.IsCanceled)
+                    // The outcome comes from the elapsed time, not from which task finished first:
+                    // an answer given after the deadline is rejected even if the timeout continuation ran late.
+                    var response = _responseWindow.Close();
+
+                    if (response.IsAnswered)
                     {
-                        _responseTime.Stop();
-                        trial.ReactionTime = _inputTcs.Task.Result;
+                        trial.GivenAnswer = response.Answer!;
+                        trial.IsValidResponse = string.Equals(trial.ExpectedAnswer, response.Answer, StringComparison.OrdinalIgnoreCase);
+                        trial.ReactionTime = response.ReactionTimeMs;
                         Settings.ExperimentContext.CurrentBlock.TrialTimes.Add(trial.ReactionTime);
                         Settings.ExperimentContext.ReactionPoints.Add(new ReactionTimePoint(trial.TrialNumber, trial.ReactionTime, trial.IsValidResponse));
                         CurrentStepViewModel = new FixationCrossViewModel();
@@ -143,8 +138,6 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
                     }
                     else if (!delayTask.IsCanceled)
                     {
-                        _responseTime.Stop();
-                        _inputTcs.TrySetCanceled();
                         trial.IsValidResponse = false;
                         Settings.ExperimentContext.CurrentBlock.TrialTimes.Add(null);
                         Settings.ExperimentContext.ReactionPoints.Add(new ReactionTimePoint(trial.TrialNumber, double.NaN, trial.IsValidResponse));
@@ -191,9 +184,8 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
         }
         private void HandleTaskStopped()
         {
-            _responseTime.Stop();
+            _responseWindow.Close();
             _wordTimer.Stop();
-            _inputTcs?.TrySetCanceled();
 
             Settings.ExperimentContext.StopCalibrationBlock();
 
@@ -220,13 +212,11 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
 
         /// <summary>
         /// Processes keyboard input and maps keys to color responses based on current key mappings.
-        /// Validates response correctness and records reaction time.
+        /// The answer is only submitted to the response window, which rejects it after the deadline;
+        /// correctness and reaction time are recorded by StartTrials once the answer is accepted.
         /// </summary>
         public void ProcessInput(Key key)
         {
-            if (_inputTcs == null || _inputTcs.Task.IsCompleted)
-                return;
-
             string? answer = key == Settings.KeyMappings.Stroop.Red.Key ? Settings.KeyMappings.Stroop.Red.Color
                            : key == Settings.KeyMappings.Stroop.Blue.Key ? Settings.KeyMappings.Stroop.Blue.Color
                            : key == Settings.KeyMappings.Stroop.Green.Key ? Settings.KeyMappings.Stroop.Green.Color
@@ -234,15 +224,7 @@ namespace StroopApp.ViewModels.Experiment.Participant.Stroop
                            : null;
 
             if (answer != null)
-            {
-                var trial = Settings.ExperimentContext.CurrentTrial as StroopTrial;
-                if (trial is null)
-                    return;
-
-                trial.GivenAnswer = answer;
-                trial.IsValidResponse = string.Equals(trial.ExpectedAnswer, answer, StringComparison.OrdinalIgnoreCase);
-                _inputTcs.TrySetResult(_responseTime.Elapsed.TotalMilliseconds);
-            }
+                _responseWindow.TryRespond(answer);
         }
     }
 }
