@@ -118,6 +118,7 @@
                                                              HorizontalAlignment="Center"
                                                              Spacing="16">
                                             <Button Content="{Binding Source={StaticResource Loc}, Path=[Button_Export], Mode=OneWay}"
+                                                    Style="{DynamicResource AccentButtonStyle}"
                                                     Command="{Binding ExportCommand}" />
                                             <Button Content="{Binding Source={StaticResource Loc}, Path=[Button_Cancel], Mode=OneWay}"
                                                     Command="{Binding CancelCommand}" />
