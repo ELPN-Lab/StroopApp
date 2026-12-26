@@ -193,6 +193,7 @@
             <Button Content="{Binding Source={StaticResource Loc}, Path=[Button_Continue]}"
                     Command="{Binding ContinueCommand}" />
             <Button Content="{Binding Source={StaticResource Loc}, Path=[Button_Export]}"
+                    Style="{DynamicResource AccentButtonStyle}"
                     Command="{Binding ExportCommand}" />
             <Button Content="{Binding Source={StaticResource Loc}, Path=[Button_NewExperiment]}"
                     Command="{Binding NewExperimentCommand}" />
